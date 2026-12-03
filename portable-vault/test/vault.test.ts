@@ -46,3 +46,29 @@ test('two independent client sessions receive only user-approved claims', () => 
   expect(() => a.accept(reply)).toThrow();
   expect(() => present(b.origin, rb, ['displayName'], values)).toThrow();
 });
+
+test('a holder can revise a Vibe and remove its scope without exposing it as a client claim', async () => {
+  const holder = Ed25519Keypair.generate();
+  const policy = new LocalCommittee(holder);
+  const audience = 'https://network.example.test';
+  const session = await policy.session(holder);
+  for (const vibe of [
+    { text: 'Gardening' },
+    { text: 'Gardening', access: { audience, scope: 'vibe:read' as const } },
+    { text: 'Native flowers' },
+  ]) {
+    const sealed = await sealRevision(policy, policy.identity, { language: 'fr', vibe });
+    const backup = { ...sealed.descriptor, blobId: 'fixture', maintenance: 'fixture', endEpoch: 2 };
+    const current = await unlock(policy, session, backup, sealed.ciphertext);
+    expect(current.vibe).toEqual(vibe);
+    const client = new ClaimSession('https://a.example.test');
+    const req = client.request(['language'], 'Language', 'This visit');
+    expect(present(client.origin, req, ['language'], current)?.claims).toEqual({ language: 'fr' });
+    // Exercise an untyped caller requesting an internal field.
+    const forged = { ...req, fields: ['vibe'] } as unknown as typeof req;
+    expect(() => present(client.origin, forged, forged.fields, current)).toThrow();
+  }
+  await expect(sealRevision(policy, policy.identity, {
+    vibe: { text: 'Gardening', access: { audience: 'http://network.example.test', scope: 'vibe:read' } },
+  })).rejects.toThrow('invalid vibe grant');
+}, 15000);

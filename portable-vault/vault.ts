@@ -5,6 +5,9 @@ import { fromBase64, fromHex, toBase64, toHex } from '@mysten/sui/utils';
 
 export const blobBytes = 4096;
 export type Claims = Partial<Record<'language' | 'displayName', string>>;
+export type VaultContents = Claims & {
+  vibe?: { text: string; access?: { audience: string; scope: 'vibe:read' } };
+};
 export type Identity = { objectId: string; initialSharedVersion: string };
 export type Policy = { packageId: string; servers: readonly string[]; client: () => SealClient };
 export type Backup = {
@@ -22,10 +25,26 @@ const manifestDomain = encoder.encode('brickhouse/vault/manifest/local/v1');
 const random = (length: number) => crypto.getRandomValues(new Uint8Array(length));
 export const newRecoverySecret = () => random(32);
 
-function checkedClaims(input: unknown): Claims {
+function checkedContents(input: unknown): VaultContents {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('invalid claim set');
-  const result: Claims = {};
+  const result: VaultContents = {};
   for (const [field, value] of Object.entries(input)) {
+    if (field === 'vibe') {
+      if (!value || typeof value !== 'object' || Array.isArray(value) ||
+          Object.keys(value).some(k => k !== 'text' && k !== 'access') ||
+          typeof value.text !== 'string' || !value.text.length || encoder.encode(value.text).length > 1024)
+        throw new Error('invalid vibe');
+      result.vibe = { text: value.text };
+      if (value.access !== undefined) {
+        const grant = value.access;
+        if (!grant || typeof grant !== 'object' || Object.keys(grant).length !== 2 ||
+            grant.scope !== 'vibe:read' || typeof grant.audience !== 'string' ||
+            !grant.audience.startsWith('https://') || new URL(grant.audience).origin !== grant.audience)
+          throw new Error('invalid vibe grant');
+        result.vibe.access = { audience: grant.audience, scope: 'vibe:read' };
+      }
+      continue;
+    }
     if (
       (field !== 'language' && field !== 'displayName') ||
       typeof value !== 'string' ||
@@ -70,9 +89,10 @@ export async function approvalBytes(packageId: string, identity: Identity, id: U
   });
   return tx.build({ onlyTransactionKind: true });
 }
-export async function sealRevision(policy: Policy, identity: Identity, claims: Claims) {
-  const plain = encoder.encode(JSON.stringify(checkedClaims(claims)));
+export async function sealRevision(policy: Policy, identity: Identity, claims: VaultContents) {
+  const plain = encoder.encode(JSON.stringify(checkedContents(claims)));
   const padded = new Uint8Array(blobBytes - 12 - 16);
+  if (plain.length > padded.length - 2) throw new Error('vault contents exceed the fixed blob size');
   new DataView(padded.buffer).setUint16(0, plain.length);
   padded.set(plain, 2);
   const id = new Uint8Array(64);
@@ -128,7 +148,7 @@ export async function unlock(
   session: SessionKey,
   backup: Backup,
   ciphertext: Uint8Array,
-): Promise<Claims> {
+): Promise<VaultContents> {
   if (
     session.isExpired() ||
     session.getPackageId() !== policy.packageId ||
@@ -159,7 +179,7 @@ export async function unlock(
     const padded = await crypt('decrypt', key, ciphertext.slice(0, 12), id, ciphertext.slice(12));
     try {
       const length = new DataView(padded.buffer).getUint16(0);
-      return checkedClaims(JSON.parse(decoder.decode(padded.slice(2, 2 + length))));
+      return checkedContents(JSON.parse(decoder.decode(padded.slice(2, 2 + length))));
     } finally {
       padded.fill(0);
     }
