@@ -1,0 +1,6 @@
+[package]
+name = "brickhouse_identity"
+edition = "2024"
+
+[environments]
+local = "00000000"

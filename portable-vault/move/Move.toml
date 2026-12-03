@@ -1,0 +1,9 @@
+[package]
+name = "brickhouse_vault"
+edition = "2024"
+
+[dependencies]
+brickhouse_identity = { local = "../../sui-identity/move" }
+
+[environments]
+local = "00000000"

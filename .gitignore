@@ -1,0 +1,10 @@
+node_modules/
+**/move/build/
+**/move/traces/
+.env
+.env.*
+*.log
+*.test
+*.pem
+*.key
+*.keystore

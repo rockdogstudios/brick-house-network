@@ -1,0 +1,39 @@
+#[test_only]
+module brickhouse_identity::browser_snapshot;
+
+use brickhouse_identity::identity::{Self, BrickhouseIdentity};
+use sui::test_scenario::{Self, Scenario};
+
+fun report(scenario: &Scenario, identity: &BrickhouseIdentity) {
+    std::debug::print(&object::id_to_address(&object::id(identity)));
+    std::debug::print(&identity.controller());
+    std::debug::print(&scenario.num_concluded_txes());
+}
+
+#[test]
+fun verified_browser_controller() {
+    let sender = @CONTROLLER;
+    let backup = @0x30;
+    let mut scenario = test_scenario::begin_with_context(
+        test_scenario::ctx_builder_from_sender(sender).set_ids_created(FIXTURE_INDEX),
+    );
+    let id = identity::create(scenario.ctx());
+    assert!(scenario.next_tx(sender).created() == vector[id]);
+    let mut identity = scenario.take_shared_by_id<BrickhouseIdentity>(id);
+    assert!(identity.controller() == sender && identity.successor().is_none());
+    report(&scenario, &identity);
+    identity.set_successor(option::some(backup), scenario.ctx());
+    test_scenario::return_shared(identity);
+    assert!(scenario.next_tx(backup).written().contains(&id));
+    let mut identity = scenario.take_shared_by_id<BrickhouseIdentity>(id);
+    assert!(identity.controller() == sender && identity.successor() == option::some(backup));
+    report(&scenario, &identity);
+    identity.accept_control(scenario.ctx());
+    test_scenario::return_shared(identity);
+    assert!(scenario.next_tx(backup).written().contains(&id));
+    let identity = scenario.take_shared_by_id<BrickhouseIdentity>(id);
+    assert!(identity.controller() == backup && identity.successor().is_none());
+    report(&scenario, &identity);
+    test_scenario::return_shared(identity);
+    scenario.end();
+}
